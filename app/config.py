@@ -36,10 +36,10 @@ class Config(BaseSettings):
     server_name: str = "Barua Pepe"
     description: str = "Simple RESTful Email Server"
     base_url: str = "/api/v1/baruapepe"
-    # read from ENV (the variable documented in .env.example and used by the logger and
-    # asgi_server.py); ENVIRONMENT is still accepted
+    # read from ENVIRONMENT when set (the original name), otherwise from ENV (the variable
+    # documented in .env.example and used by the logger and asgi_server.py)
     environment: str = Field(
-        default="development", validation_alias=AliasChoices("env", "environment")
+        default="development", validation_alias=AliasChoices("environment", "env")
     )
     docs_disabled: bool = False
 
@@ -80,7 +80,9 @@ class Config(BaseSettings):
             return
 
         errors = []
-        if self.username == "barua-pepe-user" or self.password == "barua-pepe-password":
+        insecure_api_credentials = ("", "barua-pepe-user", "barua-pepe-password",
+                                    "<USERNAME>", "<PASSWORD>")
+        if self.username in insecure_api_credentials or self.password in insecure_api_credentials:
             errors.append("USERNAME and PASSWORD for the API must be changed from their defaults")
         # If SMTP is enabled, ensure credentials were changed from defaults
         if self.mail_smtp_enabled:

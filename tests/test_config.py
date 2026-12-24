@@ -19,10 +19,26 @@ def test_environment_is_read_from_env_and_environment(monkeypatch, variable):
     assert Config().environment == "production"
 
 
-def test_production_rejects_default_api_credentials():
+def test_environment_takes_precedence_over_env(monkeypatch):
+    monkeypatch.setenv("ENV", "development")
+    monkeypatch.setenv("ENVIRONMENT", "production")
+
+    assert Config().environment == "production"
+
+
+@pytest.mark.parametrize(
+    ("username", "password"),
+    [
+        ("barua-pepe-user", "barua-pepe-password"),
+        ("<USERNAME>", "<PASSWORD>"),
+        ("", ""),
+        ("api-user", "barua-pepe-password"),
+    ],
+)
+def test_production_rejects_default_api_credentials(username, password):
     config = Config(
         environment="production",
-        **{**SECURE, "username": "barua-pepe-user", "password": "barua-pepe-password"},
+        **{**SECURE, "username": username, "password": password},
     )
 
     with pytest.raises(RuntimeError, match="USERNAME and PASSWORD"):
