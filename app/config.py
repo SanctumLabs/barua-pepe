@@ -4,7 +4,8 @@ lifetime
 """
 from functools import lru_cache
 from typing import Optional, AnyStr
-from pydantic_settings import BaseSettings
+from pydantic import AliasChoices, Field
+from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from dotenv import load_dotenv
 
@@ -35,7 +36,11 @@ class Config(BaseSettings):
     server_name: str = "Barua Pepe"
     description: str = "Simple RESTful Email Server"
     base_url: str = "/api/v1/baruapepe"
-    environment: str = "development"
+    # read from ENV (the variable documented in .env.example and used by the logger and
+    # asgi_server.py); ENVIRONMENT is still accepted
+    environment: str = Field(
+        default="development", validation_alias=AliasChoices("env", "environment")
+    )
     docs_disabled: bool = False
 
     # smtp settings
@@ -63,6 +68,8 @@ class Config(BaseSettings):
     username: str = "barua-pepe-user"
     password: str = "barua-pepe-password"
 
+    model_config = SettingsConfigDict(populate_by_name=True)
+
     def validate_production_settings(self):
         """Validate critical configuration that must be set when running in production.
 
@@ -73,6 +80,8 @@ class Config(BaseSettings):
             return
 
         errors = []
+        if self.username == "barua-pepe-user" or self.password == "barua-pepe-password":
+            errors.append("USERNAME and PASSWORD for the API must be changed from their defaults")
         # If SMTP is enabled, ensure credentials were changed from defaults
         if self.mail_smtp_enabled:
             default_username = self.mail_username in (
