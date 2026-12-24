@@ -46,6 +46,8 @@ class Config(BaseSettings):
     mail_use_ssl: bool = False
     mail_username: str = "baruapepe"
     mail_password: str = "password"
+    # seconds to wait on SMTP connect and each SMTP command; keep below the Celery soft time limit
+    mail_timeout: float = 30
 
     # mail api settings
     mail_api_token: str = ""

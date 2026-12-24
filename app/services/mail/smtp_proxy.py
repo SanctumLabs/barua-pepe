@@ -3,18 +3,19 @@ SMTP Proxy service. This wraps functionality around an SMTP library
 """
 
 from typing import List, Dict
+import base64
+import binascii
 import smtplib
 import ssl
-from email import encoders
-from email.mime.multipart import MIMEMultipart
-from email.mime.base import MIMEBase
-from email.mime.text import MIMEText
+from email.message import EmailMessage
+from email.headerregistry import Address
+from email.utils import formatdate, make_msgid
 
 from app.config import config
 from app.logger import log
 from app.utils import singleton
 from app.domain.entities import EmailRequest
-from .email_service import EmailDeliveryResult, EmailService
+from .email_service import EmailDeliveryResult, EmailService, is_html
 from .exceptions import (
     DeliveryOutcomeUnknownException,
     DeliveryRejectedException,
@@ -22,10 +23,29 @@ from .exceptions import (
 )
 
 
+def _address(participant: Dict[str, str]) -> Address:
+    """Formats an email participant, keeping its display name when one is given."""
+    return Address(
+        display_name=participant.get("name") or "", addr_spec=participant.get("email")
+    )
+
+
+def _attachment_bytes(content: str) -> bytes:
+    """
+    Attachment content is base64 encoded (the same contract the SendGrid and Mailchimp adapters
+    use). Content that is not valid base64 is sent as UTF-8 text.
+    """
+    try:
+        return base64.b64decode(content, validate=True)
+    except (binascii.Error, ValueError):
+        return content.encode("utf-8")
+
+
 @singleton
 class SmtpServer(EmailService):
     """
-    SMTP Server
+    SMTP Server. The connection is opened lazily on the first send, in the process that sends
+    (the Celery worker), and is re-established with EHLO, STARTTLS and login whenever it drops.
     """
 
     def __init__(
@@ -34,44 +54,53 @@ class SmtpServer(EmailService):
         self.host = host
         self.port = port
         self.context = ssl.create_default_context()
-        if config.mail_use_ssl:
-            self.server = smtplib.SMTP_SSL(host=host, port=port, context=self.context)
-        else:
-            self.server = smtplib.SMTP(host=host, port=port)
+        self.server: smtplib.SMTP | None = None
 
-    def login(self, username: str, password: str):
+    def __connect(self):
         """
-        Logs into SMTP server
+        Opens a new SMTP session and authenticates it. Credentials are only sent over an
+        encrypted connection (STARTTLS or SSL).
         """
-        log.info(f"Logging into SMTP {self.host}")
+        log.info(f"Connecting to SMTP {self.host}")
+        if config.mail_use_ssl:
+            server = smtplib.SMTP_SSL(
+                host=self.host,
+                port=self.port,
+                context=self.context,
+                timeout=config.mail_timeout,
+            )
+        else:
+            server = smtplib.SMTP(
+                host=self.host, port=self.port, timeout=config.mail_timeout
+            )
         try:
-            self.server.ehlo()
+            server.ehlo()
             if config.mail_use_tls:
-                self.server.starttls(context=self.context)
-                self.server.login(user=username, password=password)
-            if config.mail_use_ssl:
-                self.server.login(
-                    user=config.mail_username, password=config.mail_password
-                )
-            self.server.ehlo()
-        # pylint: disable=broad-except
-        except Exception as err:
-            log.error(f"Failed to login {err}")
-            self.server.quit()
+                server.starttls(context=self.context)
+                server.ehlo()
+            if config.mail_use_tls or config.mail_use_ssl:
+                server.login(user=config.mail_username, password=config.mail_password)
+        except Exception:
+            server.close()
+            raise
+        self.server = server
 
     def logout(self):
         """
         Logs out of SMTP server
         """
+        if self.server is None:
+            return
         log.info(f"Logging out of SMTP {self.host}")
         try:
             self.server.quit()
-        # pylint: disable=broad-except
-        except Exception as err:
-            log.error(f"Failed to quite smtp server {err}")
-            self.server.quit()
+        except Exception as err:  # pylint: disable=broad-exception-caught
+            log.error(f"Failed to quit smtp server {err}")
+            self.server.close()
+        finally:
+            self.server = None
 
-    # pylint: disable=too-many-arguments,too-many-positional-arguments
+    # pylint: disable=too-many-arguments,too-many-positional-arguments,too-many-locals
     def sendmail(
         self,
         sender: Dict[str, str],
@@ -83,61 +112,74 @@ class SmtpServer(EmailService):
         attachments: List[Dict[str, str]] | None = None,
     ):
         """
-        Sends plain email
+        Sends an email. A message containing an <html> tag is sent as HTML, otherwise as plain
+        text. Bcc recipients are only added to the SMTP envelope, never to the headers.
         """
-        body = MIMEMultipart()
-        body["From"] = sender.get("email")
-        body["To"] = ", ".join(email.get("email") for email in recipients)
+        body = EmailMessage()
+        body["From"] = _address(sender)
+        body["To"] = [_address(recipient) for recipient in recipients]
         if ccs:
-            body["Cc"] = ", ".join(email.get("email") for email in ccs)
+            body["Cc"] = [_address(recipient) for recipient in ccs]
         body["Subject"] = subject
+        body["Date"] = formatdate(localtime=False)
+        body["Message-ID"] = make_msgid(domain=sender.get("email").rsplit("@", 1)[-1])
 
-        body.attach(MIMEText(message, "plain"))
+        body.set_content(message, subtype="html" if is_html(message) else "plain")
 
-        if attachments:
-            part = MIMEBase("application", "octet-stream")
+        for attachment in attachments or []:
+            maintype, _, subtype = (
+                attachment.get("type") or "application/octet-stream"
+            ).partition("/")
+            body.add_attachment(
+                _attachment_bytes(attachment.get("content")),
+                maintype=maintype,
+                subtype=subtype or "octet-stream",
+                filename=attachment.get("filename"),
+            )
 
-            for attachment in attachments:
-                filename = attachment.get("filename")
-                content = attachment.get("content")
+        envelope_recipients = [
+            email.get("email") for email in recipients + (ccs or []) + (bcc or [])
+        ]
 
-                part.set_payload(content)
-
-                # Encode file in ASCII characters to send by email
-                encoders.encode_base64(part)
-
-                # Add header as key/value pair to attachment part
-                part.add_header(
-                    "Content-Disposition",
-                    f"attachment; filename= {filename}",
-                )
-
-            body.attach(part)
-
-        text = body.as_string()
+        if not self.__check_connection():
+            try:
+                self.__connect()
+            except Exception as err:  # pylint: disable=broad-exception-caught
+                log.error(f"Failed to connect to SMTP server {err}")
+                raise DeliveryRejectedException(
+                    "Could not connect to the SMTP server before submission"
+                ) from err
 
         try:
-            if not self.__check_connection():
-                self.server.connect(host=config.mail_server, port=config.mail_port)
             # pylint: disable=duplicate-code
-            self.server.sendmail(
+            refused = self.server.sendmail(
                 from_addr=sender.get("email"),
-                to_addrs=[
-                    email.get("email")
-                    for email in recipients + (ccs or []) + (bcc or [])
-                ],
-                msg=text,
+                to_addrs=envelope_recipients,
+                msg=body.as_string(),
             )
-            return {
-                "success": True,
-                "message": f"Message from {sender} successfully sent to {recipients}",
-            }
-        # pylint: disable=broad-except
-        except Exception as err:
+        except Exception as err:  # pylint: disable=broad-exception-caught
             log.error(f"Failed to send email {err}")
             raise ServiceIntegrationException(
                 f"Sending email from {sender} to {recipients} failed"
             ) from err
+
+        if refused:
+            log.warning(
+                "SMTP server refused some recipients",
+                refused_count=len(refused),
+                recipient_count=len(envelope_recipients),
+            )
+            return {
+                "success": False,
+                "message": (
+                    f"Message accepted for {len(envelope_recipients) - len(refused)} of "
+                    f"{len(envelope_recipients)} recipients; refused: {sorted(refused)}"
+                ),
+            }
+        return {
+            "success": True,
+            "message": f"Message from {sender} successfully sent to {recipients}",
+        }
 
     def send_email(self, request: EmailRequest) -> EmailDeliveryResult:
         """Submit the canonical email request using the SMTP server."""
@@ -158,6 +200,8 @@ class SmtpServer(EmailService):
                 attachments=attachments,
             )
             return response
+        except DeliveryRejectedException:
+            raise
         except Exception as err:
             definitive_rejections = (
                 smtplib.SMTPRecipientsRefused,
@@ -179,10 +223,11 @@ class SmtpServer(EmailService):
         """
         Checks connection of SMTP server
         """
+        if self.server is None:
+            return False
         try:
             status = self.server.noop()[0]
-        # pylint: disable=broad-except
-        except Exception as err:
+        except Exception as err:  # pylint: disable=broad-exception-caught
             log.error(f"SMTP Server is disconnected {err}")
             status = -1
         return status == 250
