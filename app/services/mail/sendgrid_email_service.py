@@ -25,7 +25,7 @@ from .exceptions import (
     DeliveryOutcomeUnknownException,
     DeliveryRejectedException,
 )
-from .email_service import EmailDeliveryResult, EmailService
+from .email_service import EmailDeliveryResult, EmailService, is_html
 
 
 @singleton
@@ -58,7 +58,7 @@ class SendGridEmailService(EmailService):
 
         mail = Mail(from_email=from_email, to_emails=to_emails, subject=request.subject)
 
-        if "<html" in request.message:
+        if is_html(request.message):
             mail.content = HtmlContent(content=request.message)
         else:
             mail.content = Content(mime_type=MimeType.text, content=request.message)
