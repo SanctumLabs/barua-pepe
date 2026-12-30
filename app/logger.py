@@ -67,38 +67,36 @@ def backtrace() -> bool:
 is_dev = os.environ.get("ENV", "development") == "development"
 
 
-# Add sinks per level. When running non-development and writing to stdout we emit JSON
-# by enabling loguru's `serialize=True` so logs are structured for aggregators.
-for level, lvl_name in [
-    ("INFO", "info"),
-    ("ERROR", "error"),
-    ("DEBUG", "debug"),
-    ("WARNING", "warn"),
-    ("CRITICAL", "critical"),
-    ("TRACE", "trace"),
-]:
-    sink = configure_log_sink(lvl_name)
-    # serialize only when sink is stdout in non-dev environments
-    serialize = (not is_dev) and (sink is sys.stdout)
-    colorize = is_dev
-    fmt = (
-        "<green>{time}</green> <level>{message}</level>"
-        if is_dev and not serialize
-        else (
-            "{\"time\": \"{time}\", \"level\": \"{level}\", "
-            "\"message\": {message!r}, \"module\": \"{module}\", "
-            "\"extra\": {extra} }"
+if is_dev:
+    # Development: human-readable output per level into logs/<level>.log, plus loguru's
+    # default stderr handler for the console.
+    for level, lvl_name in [
+        ("INFO", "info"),
+        ("ERROR", "error"),
+        ("DEBUG", "debug"),
+        ("WARNING", "warn"),
+        ("CRITICAL", "critical"),
+        ("TRACE", "trace"),
+    ]:
+        log.add(
+            sink=configure_log_sink(lvl_name),
+            backtrace=backtrace(),
+            colorize=True,
+            format="<green>{time}</green> <level>{message}</level>",
+            enqueue=True,
+            level=level,
         )
-    )
-
+else:
+    # Outside development: exactly one JSON record per log call on stdout, so logs can be
+    # ingested by aggregators. loguru's `serialize=True` produces the JSON itself.
+    log.remove()
     log.add(
-        sink=sink,
-        backtrace=backtrace(),
-        colorize=colorize,
-        format=fmt,
+        sink=sys.stdout,
+        backtrace=False,
+        colorize=False,
         enqueue=True,
-        level=level,
-        serialize=serialize,
+        level="INFO",
+        serialize=True,
     )
 
 # Provide a convenience wrapper to log structured events with extra context
