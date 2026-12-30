@@ -16,7 +16,7 @@ COPY . .
 
 RUN pip install pipenv
 RUN pipenv requirements > requirements.txt
-RUN pip install --no-deps -r requirements.txt --no-cache-dir
+RUN pip install -r requirements.txt --no-cache-dir
 
 USER $CONTAINER_USER_NAME
 
