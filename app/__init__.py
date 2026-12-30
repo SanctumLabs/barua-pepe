@@ -51,7 +51,7 @@ app = FastAPI(
     description=config.description,
     version="0.0.1",
     on_startup=[on_startup],
-    on_teardown=[on_teardown],
+    on_shutdown=[on_teardown],
     docs_url=None if config.docs_disabled else "/docs",
     redoc_url=None if config.docs_disabled else "/redoc",
 )

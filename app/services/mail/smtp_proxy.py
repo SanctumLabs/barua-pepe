@@ -54,8 +54,7 @@ class SmtpServer(EmailService):
                     user=config.mail_username, password=config.mail_password
                 )
             self.server.ehlo()
-        # pylint: disable=broad-except
-        except Exception as err:
+        except Exception as err:  # pylint: disable=broad-exception-caught
             log.error(f"Failed to login {err}")
             self.server.quit()
 
@@ -66,8 +65,7 @@ class SmtpServer(EmailService):
         log.info(f"Logging out of SMTP {self.host}")
         try:
             self.server.quit()
-        # pylint: disable=broad-except
-        except Exception as err:
+        except Exception as err:  # pylint: disable=broad-exception-caught
             log.error(f"Failed to quite smtp server {err}")
             self.server.quit()
 
@@ -132,8 +130,7 @@ class SmtpServer(EmailService):
                 "success": True,
                 "message": f"Message from {sender} successfully sent to {recipients}",
             }
-        # pylint: disable=broad-except
-        except Exception as err:
+        except Exception as err:  # pylint: disable=broad-exception-caught
             log.error(f"Failed to send email {err}")
             raise ServiceIntegrationException(
                 f"Sending email from {sender} to {recipients} failed"
@@ -181,8 +178,7 @@ class SmtpServer(EmailService):
         """
         try:
             status = self.server.noop()[0]
-        # pylint: disable=broad-except
-        except Exception as err:
+        except Exception as err:  # pylint: disable=broad-exception-caught
             log.error(f"SMTP Server is disconnected {err}")
             status = -1
         return status == 250

@@ -41,8 +41,7 @@ def attach_exception_handlers(app: FastAPI):
     async def http_exception_handler(request: Request, error: HTTPException):
         try:
             message = error.detail
-        # pylint: disable=broad-except
-        except Exception as err:
+        except Exception as err:  # pylint: disable=broad-exception-caught
             message = err or "Internal server error"
 
         return JSONResponse(
