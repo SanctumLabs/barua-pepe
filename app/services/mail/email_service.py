@@ -15,6 +15,11 @@ class EmailDeliveryResult(TypedDict):
     message: str
 
 
+def is_html(message: str) -> bool:
+    """Shared rule for every provider: a message containing an <html> tag is sent as HTML."""
+    return "<html" in message.lower()
+
+
 # pylint: disable=too-few-public-methods
 class EmailService(ABC):
     """

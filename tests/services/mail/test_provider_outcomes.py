@@ -18,6 +18,7 @@ def test_smtp_sends_cc_and_bcc_in_envelope_without_exposing_bcc(_smtp_factory):
     provider = SmtpServer()
     original_server = provider.server
     smtp_server = Mock()
+    smtp_server.sendmail.return_value = {}
     provider.server = smtp_server
     request = EmailRequest(
         sender={"email": "sender@example.com"},

@@ -14,7 +14,7 @@ from .exceptions import (
     DeliveryRejectedException,
     ServiceIntegrationException,
 )
-from .email_service import EmailDeliveryResult, EmailService
+from .email_service import EmailDeliveryResult, EmailService, is_html
 from .types import RecipientList
 
 
@@ -69,7 +69,7 @@ class MailChimpEmailService(EmailService):
         if request.sender.name:
             mail.update({"from_name": request.sender.name})
 
-        if "<html" in request.message:
+        if is_html(request.message):
             mail.update({"html": request.message})
         else:
             mail.update({"text": request.message})
