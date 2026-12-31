@@ -22,7 +22,7 @@ app/infra/               Celery dispatcher adapter, exception handlers, middlewa
 app/domain/entities/     EmailRequest, sender, recipient, attachment (pydantic)
 app/services/mail/       provider adapters (smtp_proxy, sendgrid, mailchimp), delivery_policy (fallback rule), mailer
 app/services/auth/       HTTP Basic auth dependency
-app/worker/              Celery app and queue/exchange declarations (incl. dead-letter exchange)
+app/worker/              Celery app and queue/exchange declarations (no TTL or dead-letter arguments)
 app/tasks/               Celery tasks: mail_sending_task, mail_error_task, mail_analytics_task
 app/exporter/            Celery event stream -> Prometheus exporter (started in the API process)
 app/config.py            pydantic-settings Config (env vars, .env)
@@ -50,10 +50,12 @@ make lint        # pylint app; must exit 0
 pytest           # or: make test
 ```
 
-`tests/integration/test_dlx_e2e.py` runs `docker compose up -d broker` itself. It needs a running
-Docker daemon, and it stops the broker container when it finishes (`docker compose up -d broker`
-again before running the app). Don't run a local Celery
-worker on the app queues while it runs: the worker consumes the messages the test checks for.
+`tests/integration/test_queue_delivery_e2e.py` runs `docker compose up -d broker cache smtp`
+itself, starts its own Celery worker, and stops those services when it finishes. It needs a
+running Docker daemon and takes about 30 s; set `BARUA_QUEUE_WAIT_SECONDS=600` for the full
+10-minute wait. Don't run a local Celery worker on the app queues while it runs: the worker
+consumes the message the test checks for. A broker volume created before #866 still declares
+the old queue arguments; recreate it with `docker compose down -v`.
 
 ## Run locally
 
@@ -69,12 +71,12 @@ celery -A app.worker.celery_app worker -l info -Q barua-queue --concurrency=1
 
 Then `POST http://localhost:5000/api/v1/baruapepe/sendmail` with Basic auth and a JSON body:
 `from`, `to`, optional `cc`/`bcc`, `subject`, `message`, and optional `attachments` with
-base64 `content`, `filename` and `type`. The API returns 202, and the message appears in MailHog.
-This needs the redis pin from #943; with the older lock, every send returns 500.
+base64 `content`, `filename` and `type`, plus optional `expires_at` and `category` (see the
+README's "Message validity"). The API returns 202, and the message appears in MailHog.
 
 The image builds with `docker build .`; the container runs `python asgi_server.py` and serves
-`/healthz` on port 5000. With `ENV=production`, startup refuses default SMTP credentials and,
-once #945 is merged, the default API `USERNAME`/`PASSWORD`.
+`/healthz` on port 5000. With `ENV=production` (or `ENVIRONMENT=production`), startup refuses
+default SMTP credentials and default, empty or placeholder API `USERNAME`/`PASSWORD`.
 
 ## Conventions
 
@@ -96,8 +98,8 @@ Each item links the issue that tracks it.
   exist.
 - Dependencies (#873): `Pipfile.lock`'s `develop` section pins older celery, kombu and urllib3
   than `default`. Python 3.10 is past end of life.
-- Queues (#866): the primary queues have a 5 s `x-message-ttl`, so a backlog over 5 s is
-  dead-lettered. The error task only logs (#881).
+- Errors (#881): the error task only logs and counts failed and expired requests; there is
+  no replayable dead-letter queue or retry journal.
 - Enqueue (#872): the enqueue is synchronous inside an async route. A broker or Redis outage
   blocks the API and returns 500, not 503.
 - No persisted message state, idempotency or status API (#875, #876). One shared Basic-auth

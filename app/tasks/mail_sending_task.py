@@ -8,7 +8,7 @@ from pydantic import ValidationError
 
 from app.worker.celery_app import celery_app
 from app.logger import log
-from app.metrics import email_send_attempts, email_send_failures
+from app.metrics import email_expired, email_send_attempts, email_send_failures
 from app.services.mail import send_plain_mail
 from app.services.mail.exceptions import DeliveryOutcomeUnknownException
 from app.domain.entities import EmailRequest
@@ -40,6 +40,22 @@ def mail_sending_task(self, data: dict[str, Any], request_id: str | None = None)
         email_send_failures.inc()
         mail_error_task.apply_async(kwargs={"data": data, "request_id": request_id})
         raise
+    if email_request.is_expired():
+        # No attempt starts after the deadline; this also stops retries. The request is
+        # reported as expired, never dropped silently.
+        bound_log.warning(
+            "Email request expired before delivery was attempted",
+            expires_at=email_request.expires_at.isoformat(),
+        )
+        email_expired.inc()
+        mail_error_task.apply_async(
+            kwargs={"data": data, "request_id": request_id, "reason": "expired"}
+        )
+        return {
+            "success": False,
+            "outcome": "expired",
+            "message": f"Email request expired at {email_request.expires_at.isoformat()}",
+        }
     try:
         bound_log.info("Processing mail_sending_task")
         email_send_attempts.inc()
