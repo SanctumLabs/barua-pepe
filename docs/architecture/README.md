@@ -14,4 +14,5 @@ Code inspected read-only on 2026-10-07; no product code was changed. Findings ar
 | [05-test-strategy.md](05-test-strategy.md) | Current test reality and target strategy |
 | [06-open-questions.md](06-open-questions.md) | Questions that need a human answer |
 | [07-issues-filed.md](07-issues-filed.md) | Index of GitHub issues created |
+| [DIAGRAMS.md](DIAGRAMS.md) | The structure and send-flow diagrams behind the project page, and how to change them |
 
