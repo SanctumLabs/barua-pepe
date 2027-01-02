@@ -237,3 +237,57 @@ class MailSendingTaskTestCases(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+EXPIRED_DATA = {
+    "sender": {"email": "sender@example.com"},
+    "recipients": ["recipient@example.com"],
+    "subject": "Your code",
+    "message": "123456",
+    "category": "otp",
+    "expires_at": "2000-01-01T00:00:00+00:00",
+}
+
+
+class _ExpiryTaskSelf:
+    class request:  # pylint: disable=invalid-name
+        retries = 0
+        id = "celery-request-id"
+
+    max_retries = 3
+
+    def retry(self, *args, **kwargs):
+        raise AssertionError("Expired requests must not be retried")
+
+
+def test_expired_request_is_reported_as_expired_without_an_attempt():
+    """A request past expires_at is not sent or retried; it surfaces as the expired outcome."""
+    with (
+        patch("app.tasks.mail_sending_task.send_plain_mail") as send_plain_mail_patch,
+        patch(
+            "app.tasks.mail_sending_task.mail_error_task.apply_async"
+        ) as error_task_apply_async,
+        patch("app.tasks.mail_sending_task.email_expired") as expired_metric,
+    ):
+        result = mail_sending_task.run.__func__(
+            _ExpiryTaskSelf(), EXPIRED_DATA, request_id="trace-123"
+        )
+
+    send_plain_mail_patch.assert_not_called()
+    assert result["success"] is False
+    assert result["outcome"] == "expired"
+    error_task_apply_async.assert_called_once_with(
+        kwargs={"data": EXPIRED_DATA, "request_id": "trace-123", "reason": "expired"}
+    )
+    expired_metric.inc.assert_called_once_with()
+
+
+def test_request_before_its_deadline_is_sent():
+    data = {**EXPIRED_DATA, "expires_at": "2999-01-01T00:00:00+00:00"}
+
+    with patch("app.tasks.mail_sending_task.send_plain_mail") as send_plain_mail_patch:
+        send_plain_mail_patch.return_value = {"success": True, "message": "ok"}
+        result = mail_sending_task.run.__func__(_ExpiryTaskSelf(), data)
+
+    send_plain_mail_patch.assert_called_once()
+    assert result["success"] is True

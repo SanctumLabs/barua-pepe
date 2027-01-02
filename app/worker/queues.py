@@ -36,29 +36,14 @@ BARUA_ANALYTICS_EXCHANGE_NAME = os.environ.get(
 )
 barua_analytics_exchange = Exchange(name=BARUA_ANALYTICS_EXCHANGE_NAME, type="direct")
 
-BARUA_DEAD_LETTER_EXCHANGE_NAME = os.environ.get(
-    "BARUA_DEAD_LETTER_EXCHANGE", "barua-dead-letter-exchange"
-)
-BARUA_DEAD_LETTER_ROUTING_KEY_NAME = os.environ.get(
-    "BARUA_DEAD_LETTER_ROUTING_KEY", "barua-dead-letter-routing-key"
-)
-barua_dead_letter_exchange = Exchange(
-    name=BARUA_DEAD_LETTER_EXCHANGE_NAME, type="direct"
-)
-
-# Keep these arguments aligned with the deployed queue declaration. RabbitMQ treats
-# queue arguments as immutable; the dead-letter exchange binding routes to the sink.
-dead_letter_queue_option = {
-    "x-message-ttl": 5000,  # delay until the message is transferred in milliseconds
-    "x-dead-letter-exchange": BARUA_DEAD_LETTER_EXCHANGE_NAME,
-    "x-dead-letter-routing-key": BARUA_DEAD_LETTER_ROUTING_KEY_NAME,
-}
-
+# The queues carry no x-message-ttl or dead-letter arguments: a message waits in its queue
+# until a worker consumes it. Staleness is decided per message by its expires_at
+# (see app.tasks.mail_sending_task). RabbitMQ treats queue arguments as immutable, so an
+# existing local broker volume declared with the old arguments must be recreated.
 barua_queue = Queue(
     name=BARUA_QUEUE_NAME,
     routing_key=BARUA_ROUTING_KEY_NAME,
     exchange=barua_exchange,
-    queue_arguments=dead_letter_queue_option,
 )
 
 barua_error_queue = Queue(
@@ -71,5 +56,4 @@ barua_analytics_queue = Queue(
     name=BARUA_ANALYTICS_QUEUE_NAME,
     routing_key=BARUA_ANALYTICS_ROUTING_KEY_NAME,
     exchange=barua_analytics_exchange,
-    queue_arguments=dead_letter_queue_option,
 )

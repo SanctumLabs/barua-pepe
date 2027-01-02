@@ -77,23 +77,27 @@ With the application running feel free to test out the API. The docs will be ava
 
 The Compose broker loads `docker/rabbitmq_definitions.json` at startup via
 `management.load_definitions` in `docker/rabbitmq.conf`. The definitions declare
-the application exchanges, queues, and bindings. All application queues retain
-their existing immutable arguments: the primary and analytics queues use
-`x-message-ttl` and the `barua-dead-letter-exchange` target, while the error
-queue remains an argument-free final sink. The dead-letter exchange is bound
-to the error queue.
+the application exchanges, queues, and bindings. The queues carry no arguments:
+there is no queue-level message TTL or dead-lettering, so a message waits in its
+queue until a worker consumes it, however long that takes.
 If `BARUA_*` environment variables customize queue names or routing keys, keep
 the imported definitions aligned with those values before starting the broker.
 
-RabbitMQ does not migrate immutable queue arguments when definitions are
-re-imported. Keep the queue arguments in `app/worker/queues.py` and the
-definitions file aligned with existing deployed queues. To change queue
-arguments, use an explicit migration: create versioned replacement queues,
-stop publishing to the old queues, transfer messages with a confirmed shovel
-or drain them with consumers, verify the old queues have no ready or
-unacknowledged messages and that transferred messages are accounted for, then
-switch producers and workers. Delete old queues only after verifying they are
-empty; restarting the broker or re-importing definitions is not a migration.
+RabbitMQ does not change the arguments of an existing queue. A local broker
+volume created before the queue TTL was removed still holds the old
+declarations; recreate it with `docker compose down -v` (this deletes queued
+messages) before starting the app.
+
+### Message validity (`expires_at`)
+
+A request may carry an optional `expires_at` (ISO 8601; without a timezone it is
+read as UTC) and an optional `category`. When `expires_at` is omitted, the API
+sets it at acceptance: 5 minutes for `"category": "otp"`
+(`OTP_EXPIRY_SECONDS`, default 300) and 24 hours otherwise
+(`DEFAULT_EXPIRY_SECONDS`, default 86400). The worker starts no delivery attempt,
+and no retry, after `expires_at`. Such a request is reported as the `expired`
+outcome: it is logged, counted in `barua_email_expired_total` and passed to the
+error task with `reason="expired"`. It is never dropped silently.
 
 ## Application setup
 

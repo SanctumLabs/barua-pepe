@@ -26,6 +26,7 @@ def mail_error_task(
     self,
     data: dict,
     request_id: str | None = None,
+    reason: str | None = None,
 ):
     """
     Mail Error Task. This handles tasks that have failed to deliver messages
@@ -34,6 +35,7 @@ def mail_error_task(
     bound_log.info(
         "Received failed message for inspection",
         recipient_count=len(data.get("recipients") or []),
+        reason=reason,
     )
     email_error_tasks.inc()
 

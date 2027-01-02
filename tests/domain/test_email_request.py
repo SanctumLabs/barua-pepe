@@ -1,3 +1,5 @@
+from datetime import datetime, timezone
+
 import pytest
 from pydantic import ValidationError
 
@@ -75,3 +77,35 @@ def test_task_payload_serialization_uses_legacy_message_field_names():
         "message": "A message",
         "attachments": None,
     }
+
+
+def test_expiry_fields_round_trip_through_the_task_payload():
+    request = EmailRequest.from_task_payload(
+        {
+            "sender": {"email": "sender@example.com"},
+            "recipients": ["to@example.com"],
+            "subject": "A subject",
+            "message": "A message",
+            "expires_at": "2026-12-31T08:05:00",
+            "category": "otp",
+        }
+    )
+
+    payload = request.to_task_payload()
+
+    assert payload["expires_at"] == "2026-12-31T08:05:00+00:00"
+    assert payload["category"] == "otp"
+    assert EmailRequest.from_task_payload(payload) == request
+
+
+def test_is_expired_compares_against_the_deadline():
+    request = EmailRequest(
+        sender={"email": "sender@example.com"},
+        recipients=["to@example.com"],
+        subject="A subject",
+        message="A message",
+        expires_at=datetime(2026, 12, 31, 8, 5, tzinfo=timezone.utc),
+    )
+
+    assert not request.is_expired(now=datetime(2026, 12, 31, 8, 4, tzinfo=timezone.utc))
+    assert request.is_expired(now=datetime(2026, 12, 31, 8, 5, tzinfo=timezone.utc))

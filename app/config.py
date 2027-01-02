@@ -54,6 +54,10 @@ class Config(BaseSettings):
     # seconds to wait on SMTP connect and each SMTP command; keep below the Celery soft time limit
     mail_timeout: float = 30
 
+    # validity applied when a request has no expires_at: OTPs (category "otp") and others
+    default_expiry_seconds: int = 24 * 60 * 60
+    otp_expiry_seconds: int = 5 * 60
+
     # mail api settings
     mail_api_token: str = ""
     mail_api_url: str = ""

@@ -57,6 +57,7 @@ except ModuleNotFoundError as error:
 __all__ = [
     "CONTENT_TYPE_LATEST",
     "email_error_tasks",
+    "email_expired",
     "email_send_attempts",
     "email_send_failures",
     "event_processing_latency_ms",
@@ -79,6 +80,11 @@ email_send_failures = Counter(
 email_error_tasks = Counter(
     "barua_email_error_tasks_total",
     "Total messages routed to error queue",
+)
+
+email_expired = Counter(
+    "barua_email_expired_total",
+    "Total email requests not attempted because their expires_at had passed",
 )
 
 # Histograms for task performance
