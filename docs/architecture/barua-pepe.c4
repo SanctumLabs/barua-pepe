@@ -1,0 +1,70 @@
+// barua-pepe's structure. Exported to docs/diagrams/ by `make diagrams`; see DIAGRAMS.md in this folder.
+// Draw what is on develop: the FastAPI app and the Celery worker. The Mailchimp adapter exists but isn't wired in,
+// so it's left out.
+
+specification {
+  element person {
+    style {
+      shape person
+    }
+  }
+  element component
+  element queue {
+    style {
+      shape queue
+    }
+  }
+  element database {
+    style {
+      shape storage
+    }
+  }
+  element external {
+    style {
+      color secondary
+    }
+  }
+}
+
+model {
+  caller = person 'Calling service' {
+    description 'Sends an email request: sender, recipients, subject, HTML or text body, attachments'
+  }
+
+  api = component 'HTTP API' {
+    technology 'FastAPI'
+    description 'Basic auth, validates the request, stamps a deadline, queues it, answers 202. Also /healthz and /metrics'
+  }
+  worker = component 'Celery worker' {
+    technology 'mail_sending_task'
+    description 'Builds the MIME message and sends it: SMTP first, SendGrid only if SMTP rejects'
+  }
+
+  rabbit = queue 'RabbitMQ' {
+    description 'barua-queue, plus error and analytics queues'
+  }
+  redis = database 'Redis' {
+    description 'Celery result backend'
+  }
+  smtp = external 'SMTP server' {
+    description 'Primary provider (MailHog locally)'
+  }
+  sendgrid = external 'SendGrid' {
+    description 'Fallback provider'
+  }
+
+  caller -> api 'POST /sendmail'
+  api -> rabbit 'mail_sending_task'
+  rabbit -> worker 'prefetch 1, acked when the task ends'
+  worker -> smtp 'send (EHLO, STARTTLS, login on a new connection)'
+  worker -> sendgrid 'only after an explicit SMTP rejection'
+  worker -> redis 'task result'
+}
+
+views {
+  view index {
+    title 'barua-pepe: an email gateway'
+    include *
+    autoLayout TopBottom
+  }
+}

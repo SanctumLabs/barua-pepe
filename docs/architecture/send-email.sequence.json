@@ -1,0 +1,267 @@
+{
+  "schema_version": 1,
+  "diagram_type": "sequence",
+  "meta": {
+    "title": "barua-pepe: sending an email",
+    "locale": "en",
+    "output": "docs/diagrams/send-email.html",
+    "quality_profile": "showcase",
+    "repository": {
+      "url": "https://github.com/SanctumLabs/barua-pepe",
+      "provider": "github",
+      "revision": "679b6e106a23d512c3c5b4e0b409d9ceac62567c"
+    },
+    "legend": {
+      "entries": {
+        "dashed": {
+          "label": "only when that case applies"
+        }
+      }
+    }
+  },
+  "participants": [
+    {
+      "id": "caller",
+      "type": "frontend",
+      "label": "Calling service",
+      "sublabel": "HTTP Basic auth",
+      "sources": [
+        {
+          "path": "app/api/mailer/routes.py",
+          "line": 18,
+          "end_line": 58
+        }
+      ]
+    },
+    {
+      "id": "api",
+      "type": "backend",
+      "label": "HTTP API",
+      "sublabel": "FastAPI",
+      "sources": [
+        {
+          "path": "app/application/email_dispatch.py",
+          "line": 20,
+          "end_line": 46
+        }
+      ]
+    },
+    {
+      "id": "mq",
+      "type": "messagebus",
+      "label": "RabbitMQ",
+      "sublabel": "barua-queue",
+      "sources": [
+        {
+          "path": "app/worker/celery_app.py",
+          "line": 82,
+          "end_line": 100
+        }
+      ]
+    },
+    {
+      "id": "worker",
+      "type": "backend",
+      "label": "Celery worker",
+      "sublabel": "mail_sending_task",
+      "sources": [
+        {
+          "path": "app/tasks/mail_sending_task.py",
+          "line": 18,
+          "end_line": 87
+        }
+      ]
+    },
+    {
+      "id": "smtp",
+      "type": "external",
+      "label": "SMTP server",
+      "sublabel": "primary",
+      "sources": [
+        {
+          "path": "app/services/mail/smtp_proxy.py",
+          "line": 184,
+          "end_line": 220
+        }
+      ]
+    },
+    {
+      "id": "sg",
+      "type": "external",
+      "label": "SendGrid",
+      "sublabel": "fallback",
+      "sources": [
+        {
+          "path": "app/services/mail/delivery_policy.py",
+          "line": 33,
+          "end_line": 52
+        }
+      ]
+    }
+  ],
+  "segments": [
+    {
+      "from": 160,
+      "to": 300,
+      "label": "Accept"
+    },
+    {
+      "from": 310,
+      "to": 700,
+      "label": "Send (worker)"
+    }
+  ],
+  "messages": [
+    {
+      "id": "post",
+      "from": "caller",
+      "to": "api",
+      "y": 180,
+      "label": "POST /sendmail",
+      "variant": "emphasis",
+      "note": "expires_at: 24 h, or 5 min for category otp",
+      "citations": [
+        {
+          "path": "app/application/email_dispatch.py",
+          "line": 20,
+          "end_line": 37
+        }
+      ]
+    },
+    {
+      "id": "q",
+      "from": "api",
+      "to": "mq",
+      "y": 230,
+      "label": "mail_sending_task",
+      "variant": "default",
+      "citations": [
+        {
+          "path": "app/infra/adapters/celery_email_dispatcher.py",
+          "line": 1,
+          "end_line": 21
+        }
+      ]
+    },
+    {
+      "id": "ok",
+      "from": "api",
+      "to": "caller",
+      "y": 280,
+      "label": "202 Accepted",
+      "variant": "return",
+      "citations": [
+        {
+          "path": "app/api/mailer/routes.py",
+          "line": 44,
+          "end_line": 50
+        }
+      ]
+    },
+    {
+      "id": "take",
+      "from": "mq",
+      "to": "worker",
+      "y": 330,
+      "label": "task (prefetch 1, acked when done)",
+      "variant": "default",
+      "citations": [
+        {
+          "path": "app/worker/celery_app.py",
+          "line": 82,
+          "end_line": 100
+        }
+      ]
+    },
+    {
+      "id": "exp",
+      "from": "worker",
+      "to": "mq",
+      "y": 380,
+      "label": "past expires_at: error task, outcome expired",
+      "variant": "dashed",
+      "citations": [
+        {
+          "path": "app/tasks/mail_sending_task.py",
+          "line": 43,
+          "end_line": 58
+        }
+      ]
+    },
+    {
+      "id": "send",
+      "from": "worker",
+      "to": "smtp",
+      "y": 440,
+      "label": "sendmail (MIME, attachments)",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "app/services/mail/smtp_proxy.py",
+          "line": 184,
+          "end_line": 202
+        }
+      ]
+    },
+    {
+      "id": "rej",
+      "from": "smtp",
+      "to": "worker",
+      "y": 495,
+      "label": "explicit rejection",
+      "variant": "dashed",
+      "citations": [
+        {
+          "path": "app/services/mail/smtp_proxy.py",
+          "line": 203,
+          "end_line": 217
+        }
+      ]
+    },
+    {
+      "id": "fb",
+      "from": "worker",
+      "to": "sg",
+      "y": 545,
+      "label": "same request via SendGrid",
+      "variant": "dashed",
+      "citations": [
+        {
+          "path": "app/services/mail/delivery_policy.py",
+          "line": 41,
+          "end_line": 52
+        }
+      ]
+    },
+    {
+      "id": "unk",
+      "from": "worker",
+      "to": "mq",
+      "y": 600,
+      "label": "outcome unknown: error task, no retry",
+      "variant": "dashed",
+      "citations": [
+        {
+          "path": "app/tasks/mail_sending_task.py",
+          "line": 66,
+          "end_line": 72
+        }
+      ]
+    },
+    {
+      "id": "retry",
+      "from": "worker",
+      "to": "mq",
+      "y": 655,
+      "label": "every provider rejected: retry 3x (30, 60, 120 s), then error task",
+      "variant": "default",
+      "citations": [
+        {
+          "path": "app/tasks/mail_sending_task.py",
+          "line": 74,
+          "end_line": 87
+        }
+      ]
+    }
+  ]
+}
